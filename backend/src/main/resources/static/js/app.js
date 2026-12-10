@@ -766,18 +766,36 @@
       + (progress || '<p class="small muted" style="margin:0">暂无班次</p>') + "</div></div></div>";
   }
   function sellerRecordsHTML(d) {
+    var me = d.me;
+    // 找出"我经手"的票：我售出的订单（seller_id=我）或我作为检票员检过的票
+    var myOrderIds = {};
+    (d.allOrders || []).forEach(function (o) { if (o.sellerId === me.id) myOrderIds[o.id] = true; });
+    var myCheckedTicketIds = {};
+    d.checkins.forEach(function (c) { if (c.checkerId === me.id) myCheckedTicketIds[c.ticketId] = true; });
+
+    function isMine(t) {
+      return myOrderIds[t.orderId] || myCheckedTicketIds[t.id];
+    }
+
     var rows = d.checkins.map(function (c) {
       var t = null;
       d.allTickets.forEach(function (x) { if (x.id === c.ticketId) t = x; });
       return { c: c, t: t };
-    }).filter(function (x) { return x.t && (!UI.rec.schedId || x.t.scheduleId === UI.rec.schedId); });
-    // 统计口径与列表一致：选了班次就按该班次；选"全部班次"就按全部有售票的班次（不再只看今天）
-    var scope = UI.rec.schedId
-      ? d.allTickets.filter(function (t) { return t.scheduleId === UI.rec.schedId && (t.status === "sold" || t.status === "checked"); })
-      : d.allTickets.filter(function (t) { return t.status === "sold" || t.status === "checked"; });
+    }).filter(function (x) {
+      return x.t && isMine(x.t) && (!UI.rec.schedId || x.t.scheduleId === UI.rec.schedId);
+    });
+
+    // 统计口径：只算当前售票员自己经手的票（不混入别人的/乘客线上自购的）
+    // 已检票 = 我经手且状态 checked；总售票 = 我经手的有效售票（sold + checked）；未检票 = 我经手但还没检
+    var scope = d.allTickets.filter(function (t) {
+      if (!isMine(t)) return false;
+      if (UI.rec.schedId && t.scheduleId !== UI.rec.schedId) return false;
+      return t.status === "sold" || t.status === "checked";
+    });
     var done = scope.filter(function (t) { return t.status === "checked"; }).length;
     var per = 12, pageRows = rows.slice((UI.rec.page - 1) * per, UI.rec.page * per);
     return '<div class="rise" style="display:grid;gap:16px">'
+      + '<p class="small muted" style="margin:0">以下统计仅含我本人经手的船票（我售出 + 我检票），不含其他售票员或乘客线上自购</p>'
       + '<div class="grid3">' + metricHTML("已检票", String(done)) + metricHTML("总售票", String(scope.length)) + metricHTML("未检票", String(scope.length - done)) + "</div>"
       + '<div class="card card-pad"><div class="mb4"><select class="input input-auto" onchange="App.recSetSched(this.value)"><option value="0">全部班次</option>'
       + d.schedules.filter(function (s) { return s.status !== "cancelled"; }).slice(-40).map(function (s) {
