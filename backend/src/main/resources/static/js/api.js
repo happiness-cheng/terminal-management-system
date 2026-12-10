@@ -156,7 +156,7 @@
     return this._req("GET", "/api/tickets/lookup" + q, token);
   };
   Store.prototype.checkin = function (token, args) {
-    return this._req("POST", "/api/checkins", token, { ticketId: args.ticketId });
+    return this._req("POST", "/api/checkins", token, { ticketId: args.ticketId, scheduleId: args.scheduleId });
   };
 
   root.FerryStore = Store;

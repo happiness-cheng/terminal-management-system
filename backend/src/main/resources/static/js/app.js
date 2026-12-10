@@ -177,7 +177,9 @@
   function ticketCard(d, t) {
     var s = null;
     d.schedules.forEach(function (x) { if (x.id === t.scheduleId) s = x; });
-    var st = TICKET_LABEL[t.status] || TICKET_LABEL.sold;
+    // 待检票但发船已超过 30 分钟 → 视为已过期
+    var expired = t.status === "sold" && s && Date.now() > s.departAt + 30 * 60 * 1000;
+    var st = expired ? ["已过期", "var(--red)"] : (TICKET_LABEL[t.status] || TICKET_LABEL.sold);
     return '<div class="ticket-card"><div class="stub ticket-stub">' + qrPattern(t.ticketNo) + "</div>"
       + '<div class="body"><div class="flex-between"><span class="strong">' + esc(t.passengerName) + " · " + esc(t.seatLabel) + "座</span>"
       + badge(st[0], st[1]) + "</div>"
@@ -677,7 +679,10 @@
       + (rows.length === 0 ? '<p class="empty">暂无订单</p>' : "") + "</div>";
   }
   function profileHTML(d, user) {
-    var myTickets = d.tickets.filter(function (t) { return t.status === "sold" || t.status === "checked"; })
+    // 我的船票：包含 待检票(sold) / 已检票(checked) / 已退票(refunded) / 已过期(发船超30分钟且未检)
+    var myTickets = d.tickets.filter(function (t) {
+      return t.status === "sold" || t.status === "checked" || t.status === "refunded";
+    })
       .sort(function (a, b) {
         var sa = null, sb = null;
         d.schedules.forEach(function (s) { if (s.id === a.scheduleId) sa = s; if (s.id === b.scheduleId) sb = s; });
@@ -699,7 +704,7 @@
       + '<div class="mt4" style="display:flex;justify-content:flex-end"><button type="button" class="btn" onclick="App.changePw()">修改密码</button></div></div>';
     if (user.role === "passenger") {
       html += '<div style="display:grid;gap:12px"><h3 style="margin:0;font-size:16px;font-weight:600">我的船票</h3>'
-        + myTickets.slice(0, 10).map(function (t) { return ticketCard(d, t); }).join("")
+        + myTickets.map(function (t) { return ticketCard(d, t); }).join("")
         + (myTickets.length === 0 ? '<p class="empty">暂无船票</p>' : "") + "</div>";
     }
     return html + '<button type="button" class="btn btn-danger btn-block btn-lg" onclick="App.logout()">' + icon("logout") + "退出登录</button></div>";
@@ -707,7 +712,17 @@
 
   /* ---------------- 售票员端 ---------------- */
   function sellerCheckinHTML(d) {
+    // 检票页下拉：默认列今天在售班次；同时把有检票记录 / 有售票的历史班次补进来，便于查改
     var todayScheds = d.schedules.filter(function (s) { return dateKey(s.departAt) === todayKey() && s.status === "selling"; });
+    var extraIds = {};
+    todayScheds.forEach(function (s) { extraIds[s.id] = true; });
+    var checkinSchedIds = {};
+    d.checkins.forEach(function (c) {
+      d.allTickets.forEach(function (t) { if (t.id === c.ticketId) checkinSchedIds[t.scheduleId] = true; });
+    });
+    var otherScheds = d.schedules.filter(function (s) {
+      return !extraIds[s.id] && checkinSchedIds[s.id] && s.status !== "cancelled";
+    });
     var banner = UI.chk.banner
       ? '<div class="mt4" style="display:flex;align-items:center;gap:8px;border-radius:4px;padding:12px 16px;font-weight:500;' + (UI.chk.banner.ok ? "background:#f0f9f2;color:var(--green)" : "background:#fdf3f0;color:var(--red)") + '">'
         + (UI.chk.banner.ok ? '<span class="stamp" style="font-size:14px">已检票</span>' : "✕") + esc(UI.chk.banner.text) + "</div>"
@@ -737,7 +752,12 @@
       + todayScheds.map(function (s) {
         var r = routeOf(d, s);
         return '<option value="' + s.id + '"' + (UI.chk.schedId === s.id ? " selected" : "") + ">" + fmtTime(s.departAt) + " " + esc(r ? r.fromPort : "") + "→" + esc(r ? r.toPort : "") + " " + esc(shipOf(d, s) ? shipOf(d, s).name : "") + "</option>";
-      }).join("") + "</select></div>"
+      }).join("")
+      + (otherScheds.length ? '<optgroup label="其他日期（有检票记录）">' + otherScheds.map(function (s) {
+        var r = routeOf(d, s);
+        return '<option value="' + s.id + '"' + (UI.chk.schedId === s.id ? " selected" : "") + ">" + fmtDT(s.departAt) + " " + esc(r ? r.fromPort : "") + "→" + esc(r ? r.toPort : "") + "</option>";
+      }).join("") + "</optgroup>" : "")
+      + "</select></div>"
       + '<div class="flex gap2"><input id="chk-code" class="input" style="flex:1;font-size:16px" placeholder="输入票号或订单号" value="' + esc(UI.chk.code) + '" oninput="App.chkSetCode(this.value)" onkeydown="if(event.key===\'Enter\')App.doLookup()">'
       + '<button type="button" class="btn" style="padding-left:24px;padding-right:24px" onclick="App.doLookup()">' + icon("scan", 17) + "查询</button></div></div>"
       + banner + "</div>"
@@ -751,13 +771,10 @@
       d.allTickets.forEach(function (x) { if (x.id === c.ticketId) t = x; });
       return { c: c, t: t };
     }).filter(function (x) { return x.t && (!UI.rec.schedId || x.t.scheduleId === UI.rec.schedId); });
+    // 统计口径与列表一致：选了班次就按该班次；选"全部班次"就按全部有售票的班次（不再只看今天）
     var scope = UI.rec.schedId
       ? d.allTickets.filter(function (t) { return t.scheduleId === UI.rec.schedId && (t.status === "sold" || t.status === "checked"); })
-      : d.allTickets.filter(function (t) {
-        var s = null;
-        d.schedules.forEach(function (x) { if (x.id === t.scheduleId) s = x; });
-        return s && dateKey(s.departAt) === todayKey() && (t.status === "sold" || t.status === "checked");
-      });
+      : d.allTickets.filter(function (t) { return t.status === "sold" || t.status === "checked"; });
     var done = scope.filter(function (t) { return t.status === "checked"; }).length;
     var per = 12, pageRows = rows.slice((UI.rec.page - 1) * per, UI.rec.page * per);
     return '<div class="rise" style="display:grid;gap:16px">'
@@ -1324,7 +1341,7 @@
         function (r) { UI.chk.results = r.tickets; UI.chk.banner = null; render(); });
     },
     doCheckin: function (ticketId) {
-      act(function () { return store.checkin(tok(), { ticketId: ticketId }); },
+      act(function () { return store.checkin(tok(), { ticketId: ticketId, scheduleId: UI.chk.schedId || null }); },
         function (r) {
           UI.chk.banner = { ok: true, text: "检票成功 · " + r.passengerName + " · " + r.seatLabel + "座" };
           UI.chk.results = []; UI.chk.code = "";

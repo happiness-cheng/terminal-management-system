@@ -20,8 +20,8 @@ public interface OrderMapper {
     @Select("SELECT * FROM ticket_order WHERE schedule_id = #{scheduleId} ORDER BY created_at DESC")
     List<TicketOrder> findByScheduleId(Long scheduleId);
 
-    /** 班次取消时需处理的已支付订单。 */
-    @Select("SELECT * FROM ticket_order WHERE schedule_id = #{scheduleId} AND status = 'paid'")
+    /** 班次取消时需处理的已支付订单（含整单已检票 checked，否则会漏退）。 */
+    @Select("SELECT * FROM ticket_order WHERE schedule_id = #{scheduleId} AND status IN ('paid', 'checked')")
     List<TicketOrder> findPaidBySchedule(Long scheduleId);
 
     /** 班次取消时需处理的待支付订单。 */

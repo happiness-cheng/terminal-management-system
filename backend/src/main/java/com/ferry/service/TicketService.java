@@ -25,6 +25,11 @@ import java.util.Map;
 /** 检票：票号/订单号查询校验 + 确认检票（admin/seller）。 */
 @Service
 public class TicketService {
+    /** 发船前多少分钟开检。 */
+    private static final int CHECKIN_OPEN_MINUTES = 120;
+    /** 发船后多少分钟内仍可检（宽限）。 */
+    private static final int CHECKIN_GRACE_MINUTES = 30;
+
     private final TicketMapper ticketMapper;
     private final OrderMapper orderMapper;
     private final ScheduleMapper scheduleMapper;
@@ -75,9 +80,18 @@ public class TicketService {
             } else if (scheduleId != null && !scheduleId.equals(t.scheduleId)) {
                 valid = false;
                 reason = "非本次班次";
-            } else if (schedule != null && now.isAfter(schedule.departAt.plusMinutes(30))) {
+            } else if (schedule != null && now.isAfter(schedule.departAt.plusMinutes(CHECKIN_GRACE_MINUTES))) {
                 valid = false;
                 reason = "已过期";
+            } else if (schedule != null && !schedule.departAt.toLocalDate().equals(now.toLocalDate())) {
+                // 非当天发船：今天不能检
+                valid = false;
+                reason = schedule.departAt.isAfter(now)
+                        ? "尚未到检票日期（" + schedule.departAt.toLocalDate() + " 发船）"
+                        : "已过期";
+            } else if (schedule != null && now.isBefore(schedule.departAt.minusMinutes(CHECKIN_OPEN_MINUTES))) {
+                valid = false;
+                reason = "尚未开始检票（发船前 " + CHECKIN_OPEN_MINUTES + " 分钟开始）";
             }
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("id", t.id);
@@ -95,9 +109,12 @@ public class TicketService {
         return Map.of("tickets", out);
     }
 
-    /** POST /api/checkins：仅 sold 可检票；检票后船票 checked、写 checkin_record、座位 checked。 */
+    /** POST /api/checkins：仅 sold 可检票；检票后船票 checked、写 checkin_record、座位 checked。
+     *  scheduleId 可选：传入时校验「非本次班次」，防止跨班次误检。
+     *  检票时间窗：仅允许检『当天发船』的班次票（发船前 CHECKIN_OPEN_MINUTES 分钟起、发船后 CHECKIN_GRACE_MINUTES 分钟内），
+     *  避免今天把明天/后天的票检掉。 */
     @Transactional
-    public Map<String, Object> checkin(Long ticketId) {
+    public Map<String, Object> checkin(Long ticketId, Long scheduleId) {
         SysUser me = CurrentUser.require();
         CurrentUser.requireRole("admin", "seller");
         Ticket ticket = ticketMapper.findById(ticketId);
@@ -110,15 +127,39 @@ public class TicketService {
         if ("refunded".equals(ticket.status)) {
             throw new BusinessException("该票已退票");
         }
+        if ("cancelled".equals(ticket.status)) {
+            throw new BusinessException("该票已取消");
+        }
         if (!"sold".equals(ticket.status)) {
-            throw new BusinessException("该票状态不允许检票");
+            throw new BusinessException("该票未支付，不可检票");
+        }
+        if (scheduleId != null && !scheduleId.equals(ticket.scheduleId)) {
+            throw new BusinessException("该票非本次班次，不可检票");
         }
         Schedule schedule = scheduleMapper.findById(ticket.scheduleId);
-        if (schedule != null && TimeUtil.now().isAfter(schedule.departAt.plusMinutes(30))) {
-            throw new BusinessException("该票已过期");
+        if (schedule == null) {
+            throw new BusinessException("该票对应班次不存在");
         }
         LocalDateTime now = TimeUtil.now();
-        ticketMapper.markChecked(ticket.id, now, me.id);
+        // 只允许检"当天发船"的班次：跨日票（明天及以后）不允许今天检
+        if (!schedule.departAt.toLocalDate().equals(now.toLocalDate())) {
+            if (schedule.departAt.isAfter(now)) {
+                throw new BusinessException("该票班次发船日期为 " + schedule.departAt.toLocalDate()
+                        + "，尚未到检票日期（仅可检当天班次）");
+            }
+            throw new BusinessException("该票班次已过期（发船日期 " + schedule.departAt.toLocalDate() + "）");
+        }
+        if (now.isAfter(schedule.departAt.plusMinutes(CHECKIN_GRACE_MINUTES))) {
+            throw new BusinessException("该票已过期（发船已超过 " + CHECKIN_GRACE_MINUTES + " 分钟）");
+        }
+        if (now.isBefore(schedule.departAt.minusMinutes(CHECKIN_OPEN_MINUTES))) {
+            throw new BusinessException("该票尚未开始检票（发船前 " + CHECKIN_OPEN_MINUTES + " 分钟开始）");
+        }
+        // 原子更新：仅当仍为 sold 才置 checked，防止并发重复检票写多条记录
+        int updated = ticketMapper.markCheckedIfSold(ticket.id, now, me.id);
+        if (updated == 0) {
+            throw new BusinessException("该票已检票");
+        }
         CheckinRecord record = new CheckinRecord();
         record.ticketId = ticket.id;
         record.checkerId = me.id;
@@ -126,8 +167,7 @@ public class TicketService {
         checkinMapper.insert(record);
         scheduleSeatMapper.markChecked(ticket.scheduleId, ticket.seatLabel);
         List<Ticket> siblings = ticketMapper.findByOrderId(ticket.orderId);
-        if (siblings.stream().allMatch(t -> "checked".equals(t.status)
-                || (t.id.equals(ticket.id)))) {
+        if (siblings.stream().allMatch(t -> "checked".equals(t.status))) {
             TicketOrder order = orderMapper.findById(ticket.orderId);
             if (order != null && "paid".equals(order.status)) {
                 orderMapper.updateStatus(order.id, "checked");

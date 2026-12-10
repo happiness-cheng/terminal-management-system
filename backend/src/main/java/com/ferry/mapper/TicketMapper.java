@@ -59,4 +59,10 @@ public interface TicketMapper {
     @Update("UPDATE ticket SET status = 'checked', checked_at = #{checkedAt}, checker_id = #{checkerId} WHERE id = #{id}")
     int markChecked(@Param("id") Long id, @Param("checkedAt") LocalDateTime checkedAt,
                     @Param("checkerId") Long checkerId);
+
+    /** 原子检票：仅当仍为 sold 才置 checked。返回 0 表示已被他人检过（并发保护）。 */
+    @Update("UPDATE ticket SET status = 'checked', checked_at = #{checkedAt}, checker_id = #{checkerId} "
+            + "WHERE id = #{id} AND status = 'sold'")
+    int markCheckedIfSold(@Param("id") Long id, @Param("checkedAt") LocalDateTime checkedAt,
+                          @Param("checkerId") Long checkerId);
 }

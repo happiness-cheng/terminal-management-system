@@ -113,6 +113,7 @@ public final class Dtos {
     }
 
     public record CheckinRequest(
-            @NotNull(message = "船票不能为空") Long ticketId) {
+            @NotNull(message = "船票不能为空") Long ticketId,
+            Long scheduleId) {
     }
 }

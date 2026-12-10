@@ -29,6 +29,6 @@ public class TicketController {
 
     @PostMapping("/checkins")
     public Map<String, Object> checkin(@Valid @RequestBody CheckinRequest req) {
-        return ticketService.checkin(req.ticketId());
+        return ticketService.checkin(req.ticketId(), req.scheduleId());
     }
 }
