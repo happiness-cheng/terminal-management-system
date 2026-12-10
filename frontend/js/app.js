@@ -74,7 +74,7 @@
     ord: { q: "", status: "", date: "", page: 1 },
     statsTab: "sales",
     chk: { code: "", schedId: 0, results: [], banner: null },
-    rec: { schedId: 0, page: 1 },
+    rec: { date: "", schedId: 0, page: 1 },
     detailSchedId: 0,
     batch: null,
     editRoute: null, editShip: null, editSched: null, editUser: null,
@@ -777,31 +777,91 @@
       return myOrderIds[t.orderId] || myCheckedTicketIds[t.id];
     }
 
+    var schedById = {};
+    d.schedules.forEach(function (s) { schedById[s.id] = s; });
+
+    // 需要检票的班次（排除已取消），按发船时间倒序（最近的在前）
+    var allScheds = d.schedules.filter(function (s) { return s.status !== "cancelled"; })
+      .slice()
+      .sort(function (a, b) { return b.departAt - a.departAt; });
+
+    // 只保留"有我的票或有我的检票记录"的班次，供班次下拉使用
+    var mySchedIds = {};
+    d.allTickets.forEach(function (t) { if (isMine(t)) mySchedIds[t.scheduleId] = true; });
+
+    // 可选日期列表（按日期倒序）
+    var dateSet = {};
+    allScheds.forEach(function (s) {
+      if (mySchedIds[s.id]) dateSet[dateKey(s.departAt)] = true;
+    });
+    var dates = Object.keys(dateSet).sort().reverse();
+
+    // 筛选：日期 → 班次
+    function schedMatch(s) {
+      if (UI.rec.date && dateKey(s.departAt) !== UI.rec.date) return false;
+      if (UI.rec.schedId && s.id !== UI.rec.schedId) return false;
+      return true;
+    }
+
     var rows = d.checkins.map(function (c) {
       var t = null;
       d.allTickets.forEach(function (x) { if (x.id === c.ticketId) t = x; });
       return { c: c, t: t };
     }).filter(function (x) {
-      return x.t && isMine(x.t) && (!UI.rec.schedId || x.t.scheduleId === UI.rec.schedId);
-    });
+      if (!x.t || !isMine(x.t)) return false;
+      var s = schedById[x.t.scheduleId];
+      return s ? schedMatch(s) : false;
+    }).sort(function (a, b) { return b.c.checkedAt - a.c.checkedAt; });
 
-    // 统计口径：只算当前售票员自己经手的票（不混入别人的/乘客线上自购的）
-    // 已检票 = 我经手且状态 checked；总售票 = 我经手的有效售票（sold + checked）；未检票 = 我经手但还没检
+    // 统计口径：只算当前售票员自己经手的票，并跟随日期/班次筛选
     var scope = d.allTickets.filter(function (t) {
       if (!isMine(t)) return false;
-      if (UI.rec.schedId && t.scheduleId !== UI.rec.schedId) return false;
+      var s = schedById[t.scheduleId];
+      if (!s || !schedMatch(s)) return false;
       return t.status === "sold" || t.status === "checked";
     });
     var done = scope.filter(function (t) { return t.status === "checked"; }).length;
+
+    // 日期下拉
+    var dateOptions = '<option value="">全部日期</option>' + dates.map(function (dk) {
+      var label = dk === todayKey() ? (dk + "（今天）") : dk;
+      return '<option value="' + dk + '"' + (UI.rec.date === dk ? " selected" : "") + ">" + label + "</option>";
+    }).join("");
+
+    // 班次下拉：按日期分组
+    var schedGroups = {};
+    allScheds.forEach(function (s) {
+      if (!mySchedIds[s.id]) return;
+      if (UI.rec.date && dateKey(s.departAt) !== UI.rec.date) return;
+      var dk = dateKey(s.departAt);
+      (schedGroups[dk] = schedGroups[dk] || []).push(s);
+    });
+    var schedOptionsHtml = Object.keys(schedGroups).sort().reverse().map(function (dk) {
+      return '<optgroup label="' + dk + '">' + schedGroups[dk].map(function (s) {
+        var r = routeOf(d, s);
+        var ship = shipOf(d, s);
+        return '<option value="' + s.id + '"' + (UI.rec.schedId === s.id ? " selected" : "") + ">"
+          + fmtTime(s.departAt) + " " + esc(r ? r.fromPort : "") + "→" + esc(r ? r.toPort : "")
+          + " " + esc(ship ? ship.name : "") + "</option>";
+      }).join("") + "</optgroup>";
+    }).join("");
+
     var per = 12, pageRows = rows.slice((UI.rec.page - 1) * per, UI.rec.page * per);
+    var filterDesc = (UI.rec.date || UI.rec.schedId)
+      ? "当前筛选：" + (UI.rec.date || "全部日期") + (UI.rec.schedId && schedById[UI.rec.schedId] ? " · " + fmtDT(schedById[UI.rec.schedId].departAt) : "")
+      : "当前显示：全部日期、全部班次";
+
     return '<div class="rise" style="display:grid;gap:16px">'
       + '<p class="small muted" style="margin:0">以下统计仅含我本人经手的船票（我售出 + 我检票），不含其他售票员或乘客线上自购</p>'
       + '<div class="grid3">' + metricHTML("已检票", String(done)) + metricHTML("总售票", String(scope.length)) + metricHTML("未检票", String(scope.length - done)) + "</div>"
-      + '<div class="card card-pad"><div class="mb4"><select class="input input-auto" onchange="App.recSetSched(this.value)"><option value="0">全部班次</option>'
-      + d.schedules.filter(function (s) { return s.status !== "cancelled"; }).slice(-40).map(function (s) {
-        var r = routeOf(d, s);
-        return '<option value="' + s.id + '"' + (UI.rec.schedId === s.id ? " selected" : "") + ">" + fmtDT(s.departAt) + " " + esc(r ? r.fromPort : "") + "→" + esc(r ? r.toPort : "") + "</option>";
-      }).join("") + "</select></div>"
+      + '<div class="card card-pad">'
+      + '<div class="flex gap2" style="flex-wrap:wrap;align-items:center;margin-bottom:12px">'
+      + '<label class="small muted" style="margin:0">日期</label>'
+      + '<select class="input input-auto" onchange="App.recSetDate(this.value)">' + dateOptions + "</select>"
+      + '<label class="small muted" style="margin:0">班次</label>'
+      + '<select class="input input-auto" onchange="App.recSetSched(this.value)"><option value="0">全部班次</option>' + schedOptionsHtml + "</select>"
+      + '<span class="small muted" style="margin-left:auto">' + esc(filterDesc) + "</span>"
+      + "</div>"
       + '<div class="table-wrap"><table class="min-w-table-lg"><thead><tr><th>检票时间</th><th>乘客</th><th>座位</th><th>班次</th><th>票号</th><th>检票员</th></tr></thead><tbody>'
       + pageRows.map(function (x) {
         var s = null;
@@ -1368,6 +1428,13 @@
         });
     },
     recSetSched: function (v) { UI.rec.schedId = Number(v); UI.rec.page = 1; render(); },
+    recSetDate: function (v) {
+      // 切日期时清掉班次选择，避免班次与日期冲突导致空列表
+      UI.rec.date = v || "";
+      UI.rec.schedId = 0;
+      UI.rec.page = 1;
+      render();
+    },
     recSetPage: function (p) { UI.rec.page = p; render(); },
     /* 管理：航线 */
     routesSetQ: function (v) { UI.routes.q = v; UI.routes.page = 1; pendingFocus = 'routes-q'; render(); },
