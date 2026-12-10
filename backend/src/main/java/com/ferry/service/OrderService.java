@@ -423,8 +423,18 @@ public class OrderService {
         return result;
     }
 
-    /** 分页：GET /api/orders?page=&size=&status=&keyword=&date=，返回 {total, page, size, rows}。 */
+    /** 分页：GET /api/orders?page=&size=&status=&keyword=&date=，返回 {total, page, size, rows}。
+     *  权限：admin 看全部；seller 只看自己售出（seller_id=me）或自己下单（user_id=me）的；
+     *  passenger 只看自己（user_id=me）的订单。 */
     public Map<String, Object> listPage(int page, int size, String status, String keyword, String date) {
+        SysUser me = CurrentUser.require();
+        Long scopeUserId = null;
+        Long scopeSellerId = null;
+        if ("passenger".equals(me.role)) {
+            scopeUserId = me.id;
+        } else if ("seller".equals(me.role)) {
+            scopeSellerId = me.id;
+        }
         LocalDateTime dayStart = null;
         LocalDateTime dayEnd = null;
         if (date != null && !date.isBlank()) {
@@ -437,8 +447,9 @@ public class OrderService {
             }
         }
         int offset = Math.max(0, (page - 1) * size);
-        List<Map<String, Object>> rows = orderMapper.listPage(status, keyword, dayStart, dayEnd, offset, size);
-        int total = orderMapper.countPage(status, keyword, dayStart, dayEnd);
+        List<Map<String, Object>> rows = orderMapper.listPage(status, keyword, dayStart, dayEnd,
+                scopeUserId, scopeSellerId, offset, size);
+        int total = orderMapper.countPage(status, keyword, dayStart, dayEnd, scopeUserId, scopeSellerId);
         for (Map<String, Object> row : rows) {
             ScheduleService.convertEpochs(row);
         }

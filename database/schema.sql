@@ -1,4 +1,5 @@
 -- 码头管理系统 · 轮渡客运 —— 数据库结构（MySQL 8）
+SET NAMES utf8mb4;
 -- 执行：mysql -u root -p < schema.sql
 -- 表名 / 列名与后端 API 契约一致（驼峰字段 <-> 下划线列名的映射由后端 MyBatis 负责）。
 
@@ -264,6 +265,7 @@ WHERE u.role = 'seller';
 -- 只释放属于该订单的座位（schedule_seat.order_id 指向该订单的行）；
 -- 仅持锁未下单的座位（order_id 为 NULL）不受影响。
 DELIMITER //
+DROP PROCEDURE IF EXISTS sp_expire_pending_orders //
 CREATE PROCEDURE sp_expire_pending_orders()
 BEGIN
   UPDATE schedule_seat

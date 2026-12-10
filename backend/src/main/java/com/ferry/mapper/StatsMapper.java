@@ -35,7 +35,7 @@ public interface StatsMapper {
             "FROM ticket_order WHERE 1 = 1",
             "<if test=\"from != null\"> AND created_at &gt;= #{from}</if>",
             "<if test=\"to != null\"> AND created_at &lt; #{to}</if>",
-            "GROUP BY DATE(created_at) ORDER BY day",
+            "GROUP BY DATE_FORMAT(created_at, '%Y-%m-%d') ORDER BY day",
             "</script>"})
     List<Map<String, Object>> salesDaily(@Param("from") LocalDateTime from, @Param("to") LocalDateTime to);
 
@@ -56,7 +56,7 @@ public interface StatsMapper {
             "FROM ticket_order WHERE status IN ('paid', 'checked') AND paid_at IS NOT NULL",
             "<if test=\"from != null\"> AND paid_at &gt;= #{from}</if>",
             "<if test=\"to != null\"> AND paid_at &lt; #{to}</if>",
-            "GROUP BY DATE(paid_at) ORDER BY day",
+            "GROUP BY DATE_FORMAT(paid_at, '%Y-%m-%d') ORDER BY day",
             "</script>"})
     List<Map<String, Object>> incomeDaily(@Param("from") LocalDateTime from, @Param("to") LocalDateTime to);
 

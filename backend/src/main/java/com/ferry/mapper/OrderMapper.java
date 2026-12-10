@@ -66,25 +66,33 @@ public interface OrderMapper {
             "WHERE 1 = 1",
             "<if test=\"status != null and status != ''\"> AND o.status = #{status}</if>",
             "<if test=\"keyword != null and keyword != ''\">",
-            "  AND (o.order_no LIKE CONCAT('%', #{keyword}, '%') OR u.name LIKE CONCAT('%', #{keyword}, '%'))",
+            "  AND (o.order_no LIKE CONCAT('%', #{keyword}, '%') OR u.name LIKE CONCAT('%', #{keyword}, '%')",
+            "       OR EXISTS (SELECT 1 FROM ticket tk WHERE tk.order_id = o.id AND tk.passenger_name LIKE CONCAT('%', #{keyword}, '%')))",
             "</if>",
             "<if test=\"dayStart != null\"> AND o.created_at &gt;= #{dayStart}</if>",
             "<if test=\"dayEnd != null\"> AND o.created_at &lt; #{dayEnd}</if>",
+            "<if test=\"scopeUserId != null\"> AND o.user_id = #{scopeUserId}</if>",
+            "<if test=\"scopeSellerId != null\"> AND (o.seller_id = #{scopeSellerId} OR o.user_id = #{scopeSellerId})</if>",
             "ORDER BY o.created_at DESC LIMIT #{offset}, #{size}",
             "</script>"})
     List<Map<String, Object>> listPage(@Param("status") String status, @Param("keyword") String keyword,
                                        @Param("dayStart") LocalDateTime dayStart, @Param("dayEnd") LocalDateTime dayEnd,
+                                       @Param("scopeUserId") Long scopeUserId, @Param("scopeSellerId") Long scopeSellerId,
                                        @Param("offset") int offset, @Param("size") int size);
 
     @Select({"<script>",
             "SELECT COUNT(*) FROM ticket_order o LEFT JOIN sys_user u ON u.id = o.user_id WHERE 1 = 1",
             "<if test=\"status != null and status != ''\"> AND o.status = #{status}</if>",
             "<if test=\"keyword != null and keyword != ''\">",
-            "  AND (o.order_no LIKE CONCAT('%', #{keyword}, '%') OR u.name LIKE CONCAT('%', #{keyword}, '%'))",
+            "  AND (o.order_no LIKE CONCAT('%', #{keyword}, '%') OR u.name LIKE CONCAT('%', #{keyword}, '%')",
+            "       OR EXISTS (SELECT 1 FROM ticket tk WHERE tk.order_id = o.id AND tk.passenger_name LIKE CONCAT('%', #{keyword}, '%')))",
             "</if>",
             "<if test=\"dayStart != null\"> AND o.created_at &gt;= #{dayStart}</if>",
             "<if test=\"dayEnd != null\"> AND o.created_at &lt; #{dayEnd}</if>",
+            "<if test=\"scopeUserId != null\"> AND o.user_id = #{scopeUserId}</if>",
+            "<if test=\"scopeSellerId != null\"> AND (o.seller_id = #{scopeSellerId} OR o.user_id = #{scopeSellerId})</if>",
             "</script>"})
     int countPage(@Param("status") String status, @Param("keyword") String keyword,
-                  @Param("dayStart") LocalDateTime dayStart, @Param("dayEnd") LocalDateTime dayEnd);
+                  @Param("dayStart") LocalDateTime dayStart, @Param("dayEnd") LocalDateTime dayEnd,
+                  @Param("scopeUserId") Long scopeUserId, @Param("scopeSellerId") Long scopeSellerId);
 }

@@ -23,7 +23,10 @@ import com.ferry.mapper.ShipSeatMapper;
 import com.ferry.mapper.UserMapper;
 import com.ferry.mapper.SessionMapper;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -58,10 +61,12 @@ public class AuthService {
     private final ScheduleMapper scheduleMapper;
     private final ShipSeatMapper shipSeatMapper;
     private final ScheduleSeatMapper scheduleSeatMapper;
+    private final TransactionTemplate txTemplate;
 
     public AuthService(UserMapper userMapper, SessionMapper sessionMapper, RouteMapper routeMapper,
                        ShipMapper shipMapper, ScheduleMapper scheduleMapper,
-                       ShipSeatMapper shipSeatMapper, ScheduleSeatMapper scheduleSeatMapper) {
+                       ShipSeatMapper shipSeatMapper, ScheduleSeatMapper scheduleSeatMapper,
+                       PlatformTransactionManager txManager) {
         this.userMapper = userMapper;
         this.sessionMapper = sessionMapper;
         this.routeMapper = routeMapper;
@@ -69,6 +74,9 @@ public class AuthService {
         this.scheduleMapper = scheduleMapper;
         this.shipSeatMapper = shipSeatMapper;
         this.scheduleSeatMapper = scheduleSeatMapper;
+        this.txTemplate = new TransactionTemplate(txManager);
+        // 失败计数必须独立于外层事务提交（外层抛异常会回滚），故用 REQUIRES_NEW。
+        this.txTemplate.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
     }
 
     /** 对外公开的用户形状（与旧版 JS pubUser 一致，createdAt 为 epoch 毫秒）。 */
@@ -120,7 +128,11 @@ public class AuthService {
         if (!PasswordUtil.verify(user.salt, req.password(), user.passwordHash)) {
             int fails = (user.failCount == null ? 0 : user.failCount) + 1;
             LocalDateTime lockedUntil = fails >= MAX_FAILS ? now.plusMinutes(LOCK_MINUTES) : null;
-            userMapper.updateFail(user.id, fails, lockedUntil);
+            final int failCount = fails;
+            final LocalDateTime lockUntil = lockedUntil;
+            // 失败计数必须在独立事务中提交：本方法抛 BusinessException 会触发外层事务回滚，
+            // 若在同一个事务里写 fail_count，回滚后计数丢失，锁定永远不生效。
+            txTemplate.executeWithoutResult(status -> userMapper.updateFail(user.id, failCount, lockUntil));
             if (fails >= MAX_FAILS) {
                 throw new BusinessException("密码错误次数过多，账号已锁定 10 分钟");
             }

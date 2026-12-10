@@ -43,7 +43,7 @@ public class RouteService {
             route.fromPort = req.fromPort();
             route.toPort = req.toPort();
             route.durationMin = req.durationMin();
-            route.description = req.description();
+            route.description = req.description() == null ? "" : req.description();
             routeMapper.update(route);
         } else {
             Route route = new Route();
@@ -51,7 +51,7 @@ public class RouteService {
             route.fromPort = req.fromPort();
             route.toPort = req.toPort();
             route.durationMin = req.durationMin();
-            route.description = req.description();
+            route.description = req.description() == null ? "" : req.description();
             routeMapper.insert(route);
         }
         return Map.of("ok", true);

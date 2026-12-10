@@ -79,14 +79,14 @@ public class ShipService {
             ship.name = req.name();
             ship.seatCount = req.seatCount();
             ship.type = req.type();
-            ship.description = req.description();
+            ship.description = req.description() == null ? "" : req.description();
             shipMapper.update(ship);
         } else {
             Ship ship = new Ship();
             ship.name = req.name();
             ship.seatCount = req.seatCount();
             ship.type = req.type();
-            ship.description = req.description();
+            ship.description = req.description() == null ? "" : req.description();
             shipMapper.insert(ship);
             for (ShipSeat seat : buildSeats(ship.id, req.seatCount())) {
                 shipSeatMapper.insert(seat);

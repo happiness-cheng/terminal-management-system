@@ -1,4 +1,5 @@
 -- 码头管理系统 · 轮渡客运 —— 种子数据（与旧版 js/seed.js 一致）
+SET NAMES utf8mb4;
 -- 执行：mysql -u root -p ferry_db < data.sql（须先执行 schema.sql）
 -- 9 用户 / 4 航线 / 4 船 / 360 船舶座位 / 112 班次 / 0 订单。
 -- 种子用户身份证号、手机号均为明显虚构的占位值，不是真实个人信息。
